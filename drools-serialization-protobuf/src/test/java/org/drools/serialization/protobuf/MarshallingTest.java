@@ -2771,6 +2771,30 @@ public class MarshallingTest extends CommonTestMethodBase {
         assertThat(result).isEqualTo(1);
     }
 
+    @Test
+    public void testInsertLogicalOnAlreadyStatedFact() {
+        // incubator-kie-issues#7315
+        String drl = "package repro;\n" +
+                     "rule \"Logical result\"\n" +
+                     "when\n" +
+                     "    Integer(this == 1)\n" +
+                     "then\n" +
+                     "    insertLogical(\"result\");\n" +
+                     "end\n";
+
+        KieBase kbase = new KieHelper().addContent( drl, ResourceType.DRL )
+                                       .build( EqualityBehaviorOption.EQUALITY );
+        KieSession ksession = kbase.newKieSession();
+
+        ksession.insert( "result" );
+        ksession.insert( 1 );
+        ksession.fireAllRules();
+
+        ksession = marshallAndUnmarshall( kbase, ksession, null );
+
+        assertThat(new ArrayList<Object>( ksession.getObjects() )).containsExactlyInAnyOrder( "result", 1 );
+    }
+
     public static class Promotion {
         private String name;
         private String job;

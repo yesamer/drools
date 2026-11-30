@@ -90,9 +90,11 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * An output marshaller that uses ProtoBuf as the marshalling framework
@@ -161,7 +163,8 @@ public class ProtobufOutputMarshaller {
 
                 writeFactHandles( context,
                                   _epb,
-                                  ((NamedEntryPoint) wmep).getObjectStore() );
+                                  ((NamedEntryPoint) wmep).getObjectStore(),
+                                  wmep );
 
                 writeTruthMaintenanceSystem( context,
                                              wmep,
@@ -538,19 +541,69 @@ public class ProtobufOutputMarshaller {
 
     private static void writeFactHandles( MarshallerWriteContext context,
                                           ProtobufMessages.EntryPoint.Builder _epb,
-                                          ObjectStore objectStore) throws IOException {
+                                          ObjectStore objectStore,
+                                          EntryPoint wmep) throws IOException {
         ObjectMarshallingStrategyStore objectMarshallingStrategyStore = context.getObjectMarshallingStrategyStore();
 
+        InternalFactHandle[] storedHandles = orderFacts( objectStore );
+        Set<InternalFactHandle> stagedLogicalHandles = collectStagedLogicalHandles( wmep, storedHandles );
+        List<InternalFactHandle> handles = Arrays.asList( storedHandles );
+        if ( !stagedLogicalHandles.isEmpty() ) {
+            handles = new ArrayList<>( handles );
+            handles.addAll( stagedLogicalHandles );
+            handles = Arrays.asList( orderFacts( handles ) );
+        }
+
         // Write out FactHandles
-        for ( InternalFactHandle handle : orderFacts( objectStore ) ) {
-            ProtobufMessages.FactHandle _handle = writeFactHandle( context, objectMarshallingStrategyStore, handle );
+        for ( InternalFactHandle handle : handles ) {
+            ProtobufMessages.FactHandle _handle = writeFactHandle( context,
+                                                                   objectMarshallingStrategyStore,
+                                                                   handle,
+                                                                   stagedLogicalHandles.contains( handle ) );
             _epb.addHandle( _handle );
         }
     }
 
+    /**
+     * A logical handle sharing its equality key with a stated handle is not in the object store
+     * (the stated one is), but the TMS still references it, so it has to be serialized as well.
+     */
+    private static Set<InternalFactHandle> collectStagedLogicalHandles( EntryPoint wmep,
+                                                                        InternalFactHandle[] storedHandles ) {
+        TruthMaintenanceSystem tms = TruthMaintenanceSystemFactory.get().getOrCreateTruthMaintenanceSystem((NamedEntryPoint) wmep);
+        if ( tms.getEqualityKeysSize() == 0 ) {
+            return Collections.emptySet();
+        }
+
+        // only stated keys that also carry a belief set can have a staged logical handle
+        List<InternalFactHandle> candidates = null;
+        for ( EqualityKey key : tms.getEqualityKeys() ) {
+            if ( key.getStatus() == EqualityKey.STATED && ((TruthMaintenanceSystemEqualityKey) key).getBeliefSet() != null ) {
+                InternalFactHandle logicalHandle = key.getFactHandle();
+                if ( logicalHandle != null ) {
+                    if ( candidates == null ) {
+                        candidates = new ArrayList<>();
+                    }
+                    candidates.add( logicalHandle );
+                }
+            }
+        }
+        if ( candidates == null ) {
+            return Collections.emptySet();
+        }
+
+        Set<InternalFactHandle> staged = Collections.newSetFromMap( new IdentityHashMap<>() );
+        staged.addAll( candidates );
+        for ( InternalFactHandle stored : storedHandles ) {
+            staged.remove( stored );
+        }
+        return staged;
+    }
+
     private static ProtobufMessages.FactHandle writeFactHandle( MarshallerWriteContext context,
                                                                 ObjectMarshallingStrategyStore objectMarshallingStrategyStore,
-                                                                InternalFactHandle handle) throws IOException {
+                                                                InternalFactHandle handle,
+                                                                boolean stagedLogicalHandle) throws IOException {
         ProtobufMessages.FactHandle.Builder _handle = ProtobufMessages.FactHandle.newBuilder();
 
         _handle.setType( getHandleType( handle ) );
@@ -566,8 +619,9 @@ public class ProtobufOutputMarshaller {
             _handle.setOtnCount( efh.getOtnCount() );
         }
 
-        if ( handle.getEqualityKey() != null &&
-             handle.getEqualityKey().getStatus() == EqualityKey.JUSTIFIED ) {
+        if ( stagedLogicalHandle ||
+             ( handle.getEqualityKey() != null &&
+               handle.getEqualityKey().getStatus() == EqualityKey.JUSTIFIED ) ) {
             _handle.setIsJustified( true );
         } else {
             _handle.setIsJustified( false );

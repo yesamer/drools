@@ -18,16 +18,20 @@
  */
 package org.drools.testcoverage.regression;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayList;
 import java.util.stream.Stream;
 
 import org.drools.testcoverage.common.KieSessionTest;
 import org.drools.testcoverage.common.model.Promotion;
 import org.drools.testcoverage.common.util.KieBaseTestConfiguration;
+import org.drools.testcoverage.common.util.KieBaseUtil;
 import org.drools.testcoverage.common.util.KieSessionTestConfiguration;
 import org.drools.testcoverage.common.util.KieUtil;
 import org.drools.testcoverage.common.util.TestParametersUtil2;
@@ -90,6 +94,95 @@ public class LogicalInsertionsSerializationTest extends KieSessionTest {
         int firedRules = ksession.fireAllRules();
 
         assertThat(firedRules).isEqualTo(1);
+    }
+
+    public static Stream<KieBaseTestConfiguration> equalityParameters() {
+        return TestParametersUtil2.getKieBaseCloudConfigurations(true, true).stream();
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("equalityParameters")
+    public void testInsertLogicalOnAlreadyStatedFactSurvivesMarshalling(KieBaseTestConfiguration kieBaseTestConfiguration) throws Exception {
+        // incubator-kie-issues#7315
+        final String drl =
+                "package repro;\n" +
+                "rule \"Logical result\"\n" +
+                "when\n" +
+                "    Integer(this == 1)\n" +
+                "then\n" +
+                "    insertLogical(\"result\");\n" +
+                "end\n";
+
+        final KieBase kbase = KieBaseUtil.getKieBaseFromKieModuleFromDrl("insert-logical-on-stated", kieBaseTestConfiguration, drl);
+        final Marshaller marshaller = getServices().getMarshallers().newMarshaller(kbase);
+
+        final KieSession ksession = kbase.newKieSession();
+        try {
+            ksession.insert("result");
+            ksession.insert(1);
+            ksession.fireAllRules();
+
+            final ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            marshaller.marshall(baos, ksession);
+            final KieSession restored = marshaller.unmarshall(new ByteArrayInputStream(baos.toByteArray()));
+            try {
+                assertThat(new ArrayList<Object>(restored.getObjects())).containsExactlyInAnyOrder("result", 1);
+
+                // the restored session must behave like the original one when the stated fact is deleted
+                restored.delete(restored.getFactHandle("result"));
+                restored.fireAllRules();
+                assertThat(new ArrayList<Object>(restored.getObjects())).containsExactly(1);
+            } finally {
+                restored.dispose();
+            }
+        } finally {
+            ksession.dispose();
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("equalityParameters")
+    public void testInsertStatedOnAlreadyLogicalFactSurvivesMarshalling(KieBaseTestConfiguration kieBaseTestConfiguration) throws Exception {
+        // incubator-kie-issues#7315, reverse order: the fact is inserted logically first and stated afterwards
+        final String drl =
+                "package repro;\n" +
+                "rule \"Logical result\"\n" +
+                "when\n" +
+                "    Integer(this == 1)\n" +
+                "then\n" +
+                "    insertLogical(\"result\");\n" +
+                "end\n";
+
+        final KieBase kbase = KieBaseUtil.getKieBaseFromKieModuleFromDrl("insert-stated-on-logical", kieBaseTestConfiguration, drl);
+        final Marshaller marshaller = getServices().getMarshallers().newMarshaller(kbase);
+
+        final KieSession ksession = kbase.newKieSession();
+        try {
+            ksession.insert(1);
+            ksession.fireAllRules();
+            ksession.insert("result");
+            ksession.fireAllRules();
+
+            final ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            marshaller.marshall(baos, ksession);
+            final KieSession restored = marshaller.unmarshall(new ByteArrayInputStream(baos.toByteArray()));
+            try {
+                assertThat(new ArrayList<Object>(restored.getObjects()))
+                        .containsExactlyInAnyOrderElementsOf(new ArrayList<Object>(ksession.getObjects()));
+
+                // deleting the stated fact must give the same result in the original and in the restored session
+                ksession.delete(ksession.getFactHandle("result"));
+                ksession.fireAllRules();
+                restored.delete(restored.getFactHandle("result"));
+                restored.fireAllRules();
+                assertThat(new ArrayList<Object>(restored.getObjects()))
+                        .containsExactlyInAnyOrderElementsOf(new ArrayList<Object>(ksession.getObjects()));
+            } finally {
+                restored.dispose();
+            }
+        } finally {
+            ksession.dispose();
+        }
     }
 
     private KieBase getKbase() {
