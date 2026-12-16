@@ -20,10 +20,12 @@ package org.drools.ruleunits.impl;
 
 import org.drools.ruleunits.api.RuleUnitProvider;
 import org.drools.ruleunits.api.RuleUnitInstance;
+import org.drools.ruleunits.impl.domain.Address;
+import org.drools.ruleunits.impl.domain.Person;
 import org.junit.jupiter.api.Test;
+import org.kie.api.runtime.rule.QueryResults;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.assertj.core.api.Assertions.assertThat;
 
 public class OOPathTest {
 
@@ -33,7 +35,62 @@ public class OOPathTest {
         unit.getStrings().add("Hello World");
 
         RuleUnitInstance<OOPathTestUnit> unitInstance = RuleUnitProvider.get().createRuleUnitInstance(unit);
-        assertEquals(1, unitInstance.fire());
-        assertTrue(unit.getResults().contains("it worked!"));
+        assertThat(unitInstance.fire()).isEqualTo(1);
+        assertThat(unit.getResults().contains("it worked!")).isTrue();
+    }
+
+    @Test
+    public void testBoundVariableInOOPath() {
+        final OOPathTestUnit unit = new OOPathTestUnit();
+        unit.getPersons().add(createPerson("Mario", 45, "Milano"));
+        unit.getPersons().add(createPerson("Luca", 32, "Roma"));
+        unit.getPersons().add(createPerson("Sofia", 10, "Milano"));
+
+        try (RuleUnitInstance<OOPathTestUnit> unitInstance = RuleUnitProvider.get().createRuleUnitInstance(unit)) {
+            assertThat(unitInstance.fire()).isEqualTo(1);
+            assertThat(unit.getResults()).containsExactly("Mario");
+        }
+    }
+
+    @Test
+    public void testBoundVariableInOOPathQuery() {
+        final OOPathTestUnit unit = new OOPathTestUnit();
+        unit.getPersons().add(createPerson("Mario", 45, "Milano"));
+        unit.getPersons().add(createPerson("Luca", 32, "Roma"));
+
+        try (RuleUnitInstance<OOPathTestUnit> unitInstance = RuleUnitProvider.get().createRuleUnitInstance(unit)) {
+            final QueryResults results = unitInstance.executeQuery("FindPersonsInMilano");
+            assertThat(results).extracting(row -> ((Person) row.get("$person")).getName()).containsExactly("Mario");
+        }
+    }
+
+    @Test
+    public void testBoundVariableInOOPathInsideExistsAndNot() {
+        final OOPathScopeTestUnit unit = new OOPathScopeTestUnit();
+        unit.getPersons().add(createPerson("Mario", 45, "Milano"));
+        unit.getPersons().add(createPerson("Sofia", 10, "Napoli"));
+
+        try (RuleUnitInstance<OOPathScopeTestUnit> unitInstance = RuleUnitProvider.get().createRuleUnitInstance(unit)) {
+            assertThat(unitInstance.fire()).isEqualTo(2);
+            assertThat(unit.getResults()).containsExactlyInAnyOrder("exists", "not");
+        }
+    }
+
+    @Test
+    public void testBoundVariableInOOPathInsideExistsAndNotNoMatch() {
+        final OOPathScopeTestUnit unit = new OOPathScopeTestUnit();
+        unit.getPersons().add(createPerson("Luca", 32, "Napoli"));
+        unit.getPersons().add(createPerson("Sofia", 10, "Milano"));
+
+        try (RuleUnitInstance<OOPathScopeTestUnit> unitInstance = RuleUnitProvider.get().createRuleUnitInstance(unit)) {
+            assertThat(unitInstance.fire()).isZero();
+            assertThat(unit.getResults()).isEmpty();
+        }
+    }
+
+    private static Person createPerson(final String name, final int age, final String city) {
+        final Person person = new Person(name, age);
+        person.getAddresses().add(new Address(city));
+        return person;
     }
 }

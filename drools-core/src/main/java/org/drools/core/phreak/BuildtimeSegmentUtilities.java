@@ -40,6 +40,8 @@ import org.drools.core.reteoo.PathEndNode;
 import org.drools.core.reteoo.PathEndNode.PathMemSpec;
 import org.drools.core.reteoo.QueryElementNode;
 import org.drools.core.reteoo.ReactiveFromNode;
+import org.drools.core.reteoo.SegmentMemory.SequenceMemoryPrototype;
+import org.drools.core.reteoo.SequenceNode;
 import org.drools.core.reteoo.TupleToObjectNode;
 import org.drools.core.reteoo.SegmentMemory.AccumulateMemoryPrototype;
 import org.drools.core.reteoo.SegmentMemory.AsyncReceiveMemoryPrototype;
@@ -164,7 +166,7 @@ public class BuildtimeSegmentUtilities {
         } while (segmentRoot != null); // it's after lian
 
         // reset to find the next segments and set their position and their bit mask
-        int ruleSegmentPosMask = 1;
+        long ruleSegmentPosMask = 1L;
         for (int i = 0; i < smems.size(); i++) {
             if (start >= 0 && smems.get(i) != null) { // The segments before the start of a subnetwork, will be null for a TupleToObjectNode path.
                 smems.get(i).setPos(i);
@@ -239,6 +241,9 @@ public class BuildtimeSegmentUtilities {
                         break;
                     case NodeTypeEnums.TimerConditionNode:
                         processTimerNode((TimerNode) node, memories, nodes, nodePosMask);
+                        break;
+                    case NodeTypeEnums.SequenceNode:
+                        processSequenceNode((SequenceNode) node, memories, nodes, nodePosMask);
                         break;
                     case NodeTypeEnums.AsyncSendNode:
                         processAsyncSendNode((AsyncSendNode) node, memories, nodes);
@@ -376,6 +381,12 @@ public class BuildtimeSegmentUtilities {
                                          long nodePosMask) {
         TimerMemoryPrototype tnMem = new TimerMemoryPrototype(nodePosMask);
         memories.add(tnMem);
+        nodes.add(tupleSource);
+    }
+
+    private static void processSequenceNode(SequenceNode tupleSource, List<MemoryPrototype> memories, List<LeftTupleNode> nodes, long nodePosMask) {
+        SequenceMemoryPrototype seqMem = new SequenceMemoryPrototype(nodePosMask);
+        memories.add(seqMem);
         nodes.add(tupleSource);
     }
 

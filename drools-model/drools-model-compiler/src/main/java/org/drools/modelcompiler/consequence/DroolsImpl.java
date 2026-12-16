@@ -57,6 +57,7 @@ public class DroolsImpl implements Drools, org.kie.api.runtime.rule.RuleContext 
         insert( object, false );
     }
 
+    @Deprecated(since = "5.0.1", forRemoval = false)
     @Override
     public void insert(Object object, boolean dynamic) {
         TerminalNode terminalNode = ((InternalMatch)getMatch()).getTerminalNode();
@@ -161,6 +162,11 @@ public class DroolsImpl implements Drools, org.kie.api.runtime.rule.RuleContext 
     @Override
     public void setFocus( String focus ) {
         knowledgeHelper.setFocus( focus );
+    }
+
+    @Override
+    public void activateRuleFlowGroup( String name ) {
+        knowledgeHelper.activateRuleFlowGroup( name );
     }
 
     @Override

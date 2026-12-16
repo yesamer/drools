@@ -25,13 +25,18 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import org.drools.core.common.ReteEvaluator;
-import org.drools.core.phreak.PropagationEntry;
+import org.drools.base.phreak.PropagationEntry;
+import org.drools.base.phreak.actions.AbstractPropagationEntry;
 import org.drools.core.phreak.PropagationList;
 import org.drools.core.phreak.SynchronizedPropagationList;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 public class PropagationListTest {
+
+    private static final Logger LOG = LoggerFactory.getLogger(PropagationListTest.class);
 
     @Test 
     @Disabled
@@ -88,7 +93,6 @@ public class PropagationListTest {
 
                 results[counter++] = System.nanoTime() - start;
 
-                System.out.println("Threads DONE!");
             }
 
             analyzeResults(results);
@@ -110,9 +114,9 @@ public class PropagationListTest {
             }
             total += result;
         }
-        System.out.println("min = " + min);
-        System.out.println("max = " + max);
-        System.out.println("avg = " + ((total - min - max) / (results.length - 2)));
+        LOG.info("min = {}", min);
+        LOG.info("max = {}", max);
+        LOG.info("avg = {}", (total - min - max) / (results.length - 2));
     }
 
     private Callable<Boolean> getTask(final int OBJECT_NR, final Checker checker, final PropagationList propagationList, final int i) {
@@ -126,7 +130,7 @@ public class PropagationListTest {
         };
     }
 
-    public static class TestEntry extends PropagationEntry.AbstractPropagationEntry {
+    public static class TestEntry extends AbstractPropagationEntry<ReteEvaluator> {
 
         final Checker checker;
         final int i;

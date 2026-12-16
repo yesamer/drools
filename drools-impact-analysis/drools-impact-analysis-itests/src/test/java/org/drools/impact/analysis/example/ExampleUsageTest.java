@@ -42,11 +42,15 @@ import org.kie.api.builder.ReleaseId;
 import org.kie.api.io.KieResources;
 import org.kie.api.io.Resource;
 import org.kie.api.runtime.KieSession;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * This test demonstrates a typical usage of drools-impact-analysis. See README.md
  */
 public class ExampleUsageTest {
+
+    private static final Logger LOG = LoggerFactory.getLogger(ExampleUsageTest.class);
 
     @Test
     public void testExampleUsage() throws IOException {
@@ -59,18 +63,6 @@ public class ExampleUsageTest {
                                                                           "/org/drools/impact/analysis/example/PriceCheck.drl.xls",
                                                                           "/org/drools/impact/analysis/example/StatusCheck.drl.xls",
                                                                           "/org/drools/impact/analysis/example/inventory.drl");
-
-        //--- Just to confirm that this rule can run. This part is not actually required for impact analysis
-        Order order = new Order(1, "Guitar", 6000, 65, 5);
-        Product guitar = new Product("Guitar", 5500, 8);
-        KieSession kieSession = RuleExecutionHelper.getKieSession(kfs);
-        List<Order> resultList = new ArrayList<>();
-        kieSession.setGlobal("resultList", resultList);
-        kieSession.insert(order);
-        kieSession.insert(guitar);
-        kieSession.fireAllRules();
-        kieSession.dispose();
-        //---
 
         KieBuilder kieBuilder = ks.newKieBuilder(kfs).buildAll(ImpactAnalysisProject.class);
         ImpactAnalysisKieModule analysisKieModule = (ImpactAnalysisKieModule) kieBuilder.getKieModule();
@@ -101,13 +93,11 @@ public class ExampleUsageTest {
         generateImage(impactedCollapsedSubGraph, "example-impacted-collapsed-sub-graph");
 
         // Simple text output
-        System.out.println("--- toHierarchyText ---");
         String hierarchyText = TextReporter.toHierarchyText(impactedSubGraph);
-        System.out.println(hierarchyText);
+        LOG.info("--- toHierarchyText ---\n{}", hierarchyText);
 
-        System.out.println("--- toFlatText ---");
         String flatText = TextReporter.toFlatText(impactedSubGraph);
-        System.out.println(flatText);
+        LOG.info("--- toFlatText ---\n{}", flatText);
 
         // Reusing the Graph instance for another filtering is allowed. All nodes status are reset to NONE implicitly
 

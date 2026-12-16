@@ -67,9 +67,9 @@
       <artifactId>maven-resolver-transport-http</artifactId>
     </dependency>
 
-    <!-- 
+    <!--
       Required for Maven 3.x embedder: Eclipse Sisu uses JSR-330 (javax.inject); not Java EE.
-      Maven 4.x introduces a new DI API and limits javax.inject to legacy compatibility. 
+      Maven 4.x introduces a new DI API and limits javax.inject to legacy compatibility.
     -->
     <dependency>
       <groupId>javax.inject</groupId>

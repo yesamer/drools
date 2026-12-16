@@ -88,6 +88,27 @@ import static org.kie.api.runtime.rule.Variable.v;
 
 public class BackwardChainingTest extends AbstractBackwardChainingTest {
 
+    @org.junit.jupiter.api.BeforeEach
+    public void setUpDeserializationFilter() {
+        System.setProperty(org.drools.core.util.KeyStoreConstants.PROP_ALLOWED_DESER_CLASS_PATTERNS,
+                "org.drools.compiler.integrationtests.BackwardChainingTest$Man;" +
+                "org.drools.compiler.integrationtests.BackwardChainingTest$Woman;" +
+                "org.drools.compiler.integrationtests.BackwardChainingTest$Parent;" +
+                "org.drools.compiler.test.Door;" +
+                "org.drools.compiler.test.Edible;" +
+                "org.drools.compiler.test.Here;" +
+                "org.drools.compiler.test.Location;" +
+                "org.drools.compiler.test.Room;" +
+                "org.drools.compiler.test.TastesYucky;" +
+                "org.drools.testcoverage.common.model.Person;" +
+                "org.drools.testcoverage.common.model.Address");
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    public void clearDeserializationFilter() {
+        System.clearProperty(org.drools.core.util.KeyStoreConstants.PROP_ALLOWED_DESER_CLASS_PATTERNS);
+    }
+
     public static Stream<KieBaseTestConfiguration> parameters() {
         return TestParametersUtil2.getKieBaseCloudConfigurations(true).stream();
     }
@@ -325,7 +346,6 @@ public class BackwardChainingTest extends AbstractBackwardChainingTest {
             ksession.insert("yoda");
             ksession = SerializationHelper.getSerialisedStatefulKnowledgeSession(ksession, true);
             ksession.fireAllRules();
-            System.out.println(list);
             assertThat(list.size()).isEqualTo(1);
             assertThat(list.get(0)).isEqualTo(p2);
         } finally {
@@ -724,7 +744,6 @@ public class BackwardChainingTest extends AbstractBackwardChainingTest {
             for (final QueryResultsRow result : results) {
                 list.add(result.get("parent") + ":" + result.get("child"));
             }
-            System.out.println(list);
 
 //            "query fullSiblings( String c1, String c2 )\n" +
 //            "   ?parent( $p1, c1; ) ?parent( $p1, c2; )\n" +
@@ -737,7 +756,6 @@ public class BackwardChainingTest extends AbstractBackwardChainingTest {
             for (final QueryResultsRow result : results) {
                 list.add(result.get("c1") + ", " + result.get("c2"));
             }
-            System.out.println(list);
             assertThat(list.size()).isEqualTo(12);
             assertContains(new String[]{"eve, mary", "mary, eve",
                                    "adam, stan", "stan, adam",

@@ -48,6 +48,8 @@ public class RuleContext {
     private Map<Variable, Declaration> queryDeclarations;
     private Map<Variable, Accumulate> accumulateSource;
 
+    private final SequenceScope sequences = new SequenceScope();
+
     private int patternIndex = -1;
     private boolean needStreamMode = false;
 
@@ -76,6 +78,10 @@ public class RuleContext {
 
     int getNextPatternIndex() {
         return ++patternIndex;
+    }
+
+    SequenceScope sequences() {
+        return sequences;
     }
 
     void startOrCondition() {

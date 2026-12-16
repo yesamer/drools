@@ -111,6 +111,34 @@ import static org.drools.serialization.protobuf.SerializationHelper.getSerialise
 
 public class MarshallingTest extends CommonTestMethodBase {
 
+    private final DeserializationFilterTestSupport filterSupport = new DeserializationFilterTestSupport();
+
+    @org.junit.jupiter.api.BeforeEach
+    public void setUpDeserializationFilter() {
+        filterSupport.setUp("org.drools.mvel.compiler.Address",
+                "org.drools.mvel.compiler.Alarm",
+                "org.drools.mvel.compiler.Cell",
+                "org.drools.mvel.compiler.Cheese",
+                "org.drools.mvel.compiler.CheeseEqual",
+                "org.drools.mvel.compiler.FactA",
+                "org.drools.mvel.compiler.FactB",
+                "org.drools.mvel.compiler.FactC",
+                "org.drools.mvel.compiler.Message",
+                "org.drools.mvel.compiler.Person",
+                "org.drools.mvel.compiler.Primitives",
+                "org.drools.mvel.compiler.Sensor",
+                "org.drools.serialization.protobuf.MarshallingTest$A",
+                "org.drools.serialization.protobuf.MarshallingTest$B",
+                "org.drools.serialization.protobuf.MarshallingTest$C",
+                "defaultpkg.Employee",
+                "defaultpkg.Person");
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    public void clearDeserializationFilter() {
+        filterSupport.tearDown();
+    }
+
     @Test
     public void testSerializable() throws Exception {
         Collection<KiePackage>  kpkgs = loadKnowledgePackages("test_Serializable.drl" );
@@ -951,7 +979,6 @@ public class MarshallingTest extends CommonTestMethodBase {
         kBase.addPackages( kpkgs );
 
         session2.fireAllRules();
-        System.out.println(session2.getGlobal( "list" ));
 
         assertThat(((List) session2.getGlobal("list")).size()).isEqualTo(2);
         assertThat(((List) session2.getGlobal("list")).get(0)).isEqualTo("fired1");
@@ -2391,7 +2418,6 @@ public class MarshallingTest extends CommonTestMethodBase {
         assertThat(list.get(0)).isEqualTo(Integer.valueOf( 4 ));
 
         Collection<? extends Object> facts = ksession.getObjects();
-        System.out.println( new ArrayList( facts ) );
         assertThat(facts.size()).isEqualTo(2);
     }
 
@@ -2462,8 +2488,7 @@ public class MarshallingTest extends CommonTestMethodBase {
             ksession = marshaller.unmarshall(bais);
             bais.close();
         } catch (Exception e) {
-            e.printStackTrace();
-            fail("unexpected exception :" + e.getMessage());
+            fail("unexpected exception :" + e.getMessage(), e);
         }
     }
 
@@ -2591,8 +2616,7 @@ public class MarshallingTest extends CommonTestMethodBase {
             ksession = marshaller.unmarshall(bais, sessionConfig, null);
             bais.close();
         } catch (Exception e) {
-            e.printStackTrace();
-            fail("unexpected exception :" + e.getMessage());
+            fail("unexpected exception :" + e.getMessage(), e);
         }
         return ksession;
     }
@@ -2733,8 +2757,7 @@ public class MarshallingTest extends CommonTestMethodBase {
             ksession = marshaller.unmarshall(bais);
             bais.close();
         } catch (Exception e) {
-            e.printStackTrace();
-            fail( "unexpected exception :" + e.getMessage() );
+            fail( "unexpected exception :" + e.getMessage(), e );
         }
 
         ksession.insert( new Promotion( "Claire", "Scientist" ) );
@@ -2786,10 +2809,8 @@ public class MarshallingTest extends CommonTestMethodBase {
 
         CountDownLatch latch = new CountDownLatch(1);
         Thread t = new Thread(() -> {
-            System.out.println("Firing.");
             latch.countDown();
             ksession.fireUntilHalt();
-            System.out.println("Halted.");
         });
         t.start();
 

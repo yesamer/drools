@@ -317,8 +317,6 @@ public class PropertyReactivityTest {
 
         ksession.fireAllRules();
 
-        System.out.println( list );
-
         assertThat(list.containsAll(Arrays.asList("k1@K1", "k1@I1", "k1@I2"))).isTrue();
         assertThat(list.containsAll(Arrays.asList("k2@K2", "k2@I2"))).isTrue();
         assertThat(list.size()).isEqualTo(5);
@@ -1699,6 +1697,10 @@ public class PropertyReactivityTest {
 
         final State state = new State("initial");
         session.insert(state);
+
+        // listener must be registered immediately after insert, before fireAllRules
+        assertThat(state.getPropertyChangeListeners().length).isEqualTo(1);
+
         session.fireAllRules();
 
         assertThat(((List) session.getGlobal("list")).size()).isEqualTo(1);

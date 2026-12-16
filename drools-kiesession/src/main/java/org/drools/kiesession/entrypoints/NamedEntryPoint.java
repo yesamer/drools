@@ -169,6 +169,7 @@ public class NamedEntryPoint implements InternalWorkingMemoryEntryPoint, Propert
                 null);
     }
 
+    @Deprecated(since = "5.0.1", forRemoval = false)
     public FactHandle insert(final Object object,
                              final boolean dynamic) {
         return insert(object, dynamic, null, null);
@@ -195,6 +196,12 @@ public class NamedEntryPoint implements InternalWorkingMemoryEntryPoint, Propert
                     null,
                     entryPoint);
             if ( this.reteEvaluator.isSequential() ) {
+                // check if the object already exists in the WM
+                final InternalFactHandle existingHandle = this.objectStore.getHandleForObject( object );
+                if ( existingHandle != null ) {
+                    return existingHandle;
+                }
+
                 InternalFactHandle handle = createHandle( object, typeConf );
                 propagationContext.setFactHandle(handle);
                 insert( handle, object, rule, typeConf, propagationContext );
@@ -479,9 +486,7 @@ public class NamedEntryPoint implements InternalWorkingMemoryEntryPoint, Propert
 
         final ObjectTypeConf typeConf = getObjectTypeConfigurationRegistry().getObjectTypeConf( object );
 
-        if( typeConf.isDynamic() ) {
-            removePropertyChangeListener( handle, true );
-        }
+        removeDynamicPropertyChangeListener( handle, typeConf );
 
         PropagationContext propagationContext = delete( handle, object, typeConf, rule, terminalNode );
 
@@ -542,10 +547,24 @@ public class NamedEntryPoint implements InternalWorkingMemoryEntryPoint, Propert
     public void removeFromObjectStore(InternalFactHandle handle) {
         this.objectStore.removeHandle( handle );
         ObjectTypeConf typeConf = getObjectTypeConfigurationRegistry().getObjectTypeConf( handle.getObject() );
+        // expiration reaches here without the entry point lock, which guards dynamicFacts
+        lock();
+        try {
+            removeDynamicPropertyChangeListener( handle, typeConf );
+        } finally {
+            unlock();
+        }
         deleteFromTMS( handle, handle.getEqualityKey(), typeConf, null );
     }
 
-    protected void addPropertyChangeListener(final InternalFactHandle handle, final boolean dynamicFlag ) {
+    private void removeDynamicPropertyChangeListener( InternalFactHandle handle, ObjectTypeConf typeConf ) {
+        // a fact is dynamic either because its type is, or because it was inserted with the dynamic flag
+        if ( typeConf.isDynamic() || ( dynamicFacts != null && dynamicFacts.contains( handle ) ) ) {
+            removePropertyChangeListener( handle, true );
+        }
+    }
+
+    public void addPropertyChangeListener(final InternalFactHandle handle, final boolean dynamicFlag ) {
         Object object = handle.getObject();
         try {
             final Method method = object.getClass().getMethod( "addPropertyChangeListener",

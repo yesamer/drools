@@ -93,6 +93,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import static java.util.Arrays.asList;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -100,6 +102,21 @@ import static org.assertj.core.api.Assertions.fail;
 import static org.drools.core.util.DroolsTestUtil.rulestoMap;
 
 public class IncrementalCompilationTest {
+
+    private static final Logger LOG = LoggerFactory.getLogger(IncrementalCompilationTest.class);
+
+    @org.junit.jupiter.api.BeforeEach
+    public void setUpDeserializationFilter() {
+        System.setProperty(org.drools.core.util.KeyStoreConstants.PROP_ALLOWED_DESER_CLASS_PATTERNS,
+                "org.drools.testcoverage.common.model.Message;" +
+                "org.drools.testcoverage.common.model.Person;" +
+                "org.drools.testcoverage.common.model.Address");
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    public void clearDeserializationFilter() {
+        System.clearProperty(org.drools.core.util.KeyStoreConstants.PROP_ALLOWED_DESER_CLASS_PATTERNS);
+    }
 
     public static Stream<KieBaseTestConfiguration> parameters() {
         return TestParametersUtil2.getKieBaseCloudConfigurations(true).stream();
@@ -1651,7 +1668,7 @@ public class IncrementalCompilationTest {
                     ks.getRepository().removeKieModule(releaseId1);
                 }
             } catch (final Exception e) {
-                e.printStackTrace();
+                LOG.error("Incremental update failed", e);
                 return false;
             }
             return true;
@@ -2237,8 +2254,7 @@ public class IncrementalCompilationTest {
         try {
             kc.updateToVersion(releaseId2);
         } catch (final Exception e) {
-            e.printStackTrace();
-            fail("Incremental update should succeed, but failed with " + e.getLocalizedMessage());
+            fail("Incremental update should succeed, but failed with " + e.getLocalizedMessage(), e);
         }
 
         ksession.fireAllRules();
@@ -3672,7 +3688,6 @@ public class IncrementalCompilationTest {
                           .setSourcePath("rules.drl"));
 
         final IncrementalResults results = ((InternalKieBuilder) kieBuilder).incrementalBuild();
-        System.out.println(results.getAddedMessages());
         assertThat(results.getAddedMessages().size()).isEqualTo(0);
 
         final Results updateResults = kc.updateToVersion(id);

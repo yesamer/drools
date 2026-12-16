@@ -124,6 +124,7 @@ public class DefaultKnowledgeHelper implements KnowledgeHelper, Externalizable {
         return insert( object, false );
     }
 
+    @Deprecated(since = "5.0.1", forRemoval = false)
     public FactHandle insert(final Object object, final boolean dynamic) {
         return ((InternalWorkingMemoryEntryPoint) this.reteEvaluator.getDefaultEntryPoint())
                 .insert(object, dynamic, this.internalMatch.getRule(), SuperCacheFixer.asTerminalNode(this.internalMatch.getTuple()));
@@ -314,6 +315,10 @@ public class DefaultKnowledgeHelper implements KnowledgeHelper, Externalizable {
 
     public void setFocus(final String focus) {
         toStatefulKnowledgeSession().setFocus( focus );
+    }
+
+    public void activateRuleFlowGroup(final String name) {
+        toStatefulKnowledgeSession().getAgenda().getRuleFlowGroup( name ).activate();
     }
 
     public Object get(final Declaration declaration) {

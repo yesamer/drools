@@ -45,6 +45,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.kie.api.KieBase;
 import org.kie.api.KieServices;
 import org.kie.api.builder.KieFileSystem;
+import org.kie.api.builder.Message;
 import org.kie.api.builder.Results;
 import org.kie.api.builder.model.KieModuleModel;
 import org.kie.api.command.Command;
@@ -74,25 +75,28 @@ public class JpaPersistentStatefulSessionTest {
     private static Logger logger = LoggerFactory.getLogger(JpaPersistentStatefulSessionTest.class);
     private Map<String, Object> context;
     private Environment env;
-    
+    private final org.drools.persistence.DeserializationFilterTestSupport filterSupport = new org.drools.persistence.DeserializationFilterTestSupport();
+
     public static Stream<String> parameters() {
     	return Stream.of(OPTIMISTIC_LOCKING, PESSIMISTIC_LOCKING);
-    };
-    
+    }
+
     @BeforeEach
     public void setUp() throws Exception {
+        filterSupport.setUp("org.drools.mvel.compiler.Person");
         context = DroolsPersistenceUtil.setupWithPoolingDataSource(DROOLS_PERSISTENCE_UNIT_NAME);
         env = createEnvironment(context);
     }
-    
+
     private void setUpLocking(String locking) {
-        if(PESSIMISTIC_LOCKING.equals(locking)) { 
+        if(PESSIMISTIC_LOCKING.equals(locking)) {
             env.set(EnvironmentName.USE_PESSIMISTIC_LOCKING, true);
         }
     }
-        
+
     @AfterEach
     public void tearDown() throws Exception {
+        filterSupport.tearDown();
         DroolsPersistenceUtil.cleanUp(context);
     }
 
@@ -360,6 +364,8 @@ public class JpaPersistentStatefulSessionTest {
     public void testSharedReferences(String locking) {
     	setUpLocking(locking);
         KieServices ks = KieServices.Factory.get();
+        KieFileSystem kfs = ks.newKieFileSystem();
+        ks.newKieBuilder(kfs).buildAll();
         KieBase kbase = ks.newKieContainer(ks.getRepository().getDefaultReleaseId()).getKieBase();
         KieSession ksession = ks.getStoreServices().newKieSession( kbase, null, env );
 
@@ -823,8 +829,7 @@ public class JpaPersistentStatefulSessionTest {
                               .writeKModuleXML( kmodel.toXML() );
 
         Results results = ks.newKieBuilder(kfs).buildAll().getResults();
-        System.out.println(results.getMessages());
-
+        assertThat(results.hasMessages(Message.Level.ERROR)).as(results.getMessages().toString()).isFalse();
 
         KieContainer kcontainer = ks.newKieContainer( ks.getRepository().getDefaultReleaseId() );
 
@@ -862,7 +867,6 @@ public class JpaPersistentStatefulSessionTest {
         assertThat(ksession.getFactCount()).isEqualTo(2);
 
         for (FactHandle fh : ksession.getFactHandles()) {
-            System.out.println(fh);
             if (fh.toString().contains( "String:A" )) {
                 ksession.delete( fh );
             }

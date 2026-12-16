@@ -131,6 +131,16 @@ import org.drools.model.patterns.ExistentialPatternImpl;
 import org.drools.model.patterns.GroupByPatternImpl;
 import org.drools.model.patterns.PatternImpl;
 import org.drools.model.patterns.QueryCallPattern;
+import org.drools.model.patterns.SequenceConditionImpl;
+import org.drools.base.reteoo.sequencing.Sequence;
+import org.drools.base.reteoo.sequencing.signalprocessors.Gates;
+import org.drools.base.reteoo.sequencing.signalprocessors.LogicCircuit;
+import org.drools.base.reteoo.sequencing.signalprocessors.LogicGate;
+import org.drools.base.reteoo.sequencing.signalprocessors.LogicGateOutputSignalProcessor;
+import org.drools.base.reteoo.sequencing.signalprocessors.SignalIndex;
+import org.drools.base.reteoo.sequencing.signalprocessors.TerminatingSignalProcessor;
+import org.drools.base.reteoo.sequencing.signalprocessors.VetoSignalProcessor;
+import org.drools.base.reteoo.sequencing.steps.Step;
 import org.drools.model.view.SelfPatternBiding;
 import org.drools.modelcompiler.attributes.LambdaEnabled;
 import org.drools.modelcompiler.attributes.LambdaSalience;
@@ -398,15 +408,38 @@ public class KiePackagesBuilder {
         Declaration[] requiredDeclarations = getRequiredDeclarationsIfPossible( ctx, consequence, name );
         boolean enabledTupleOptimization = requiredDeclarations != null && requiredDeclarations.length > 0;
 
+        Map<String, int[]> sequenceVarIndexes = buildSequenceVarIndexesForConsequence( ctx, consequence, name );
+
         if ( name.equals( RuleImpl.DEFAULT_CONSEQUENCE_NAME ) ) {
             if ("java".equals(consequence.getLanguage())) {
-                ctx.getRule().setConsequence( new LambdaConsequence( consequence, enabledTupleOptimization ) );
+                ctx.getRule().setConsequence( new LambdaConsequence( consequence, enabledTupleOptimization, sequenceVarIndexes ) );
             } else {
                 throw new UnsupportedOperationException("Unknown script language for consequence: " + consequence.getLanguage());
             }
         } else {
-            ctx.getRule().addNamedConsequence( name, new LambdaConsequence( consequence, enabledTupleOptimization ) );
+            ctx.getRule().addNamedConsequence( name, new LambdaConsequence( consequence, enabledTupleOptimization, sequenceVarIndexes ) );
         }
+    }
+
+    /**
+     * Builds a map of variable-name → sequencer-data-index for any consequence variables
+     * that were bound by a sequence step pattern (rather than a normal LHS pattern).
+     * These variables are not accessible via the activation tuple; they must be resolved
+     * from SequencerMemory.getData() at consequence evaluation time.
+     */
+    private Map<String, int[]> buildSequenceVarIndexesForConsequence( RuleContext ctx, Consequence consequence, String name ) {
+        if (!ctx.sequences().hasVariables()) {
+            return Map.of();
+        }
+        Map<String, int[]> result = null;
+        for (Variable var : consequence.getDeclarations()) {
+            int[] ref = ctx.sequences().variableRef( name, var );
+            if (ref != null) {
+                if (result == null) result = new java.util.HashMap<>();
+                result.put(var.getName(), ref);
+            }
+        }
+        return result == null ? Map.of() : result;
     }
 
     private Declaration[] getRequiredDeclarationsIfPossible( RuleContext ctx, Consequence consequence, String name ) {
@@ -499,15 +532,124 @@ public class KiePackagesBuilder {
             case FORALL: {
                 return buildForAll( ctx, group, condition );
             }
+            case SEQUENCE: {
+                return buildSequenceElement(ctx, group, (SequenceConditionImpl) condition);
+            }
             case CONSEQUENCE:
                 if (condition instanceof NamedConsequenceImpl) {
                     NamedConsequenceImpl consequence = (NamedConsequenceImpl) condition;
-                    return consequence.getName().equals( RuleImpl.DEFAULT_CONSEQUENCE_NAME ) ? null : new NamedConsequence( consequence.getName(), consequence.isBreaking() );
+                    if (!consequence.getName().equals( RuleImpl.DEFAULT_CONSEQUENCE_NAME )) {
+                        ctx.sequences().registerNamedConsequence( consequence.getName() );
+                        return new NamedConsequence( consequence.getName(), consequence.isBreaking() );
+                    }
+                    return null;
                 } else if (condition instanceof ConditionalNamedConsequenceImpl) {
                     return buildConditionalConsequence(ctx, (ConditionalNamedConsequenceImpl) condition);
                 }
         }
         throw new UnsupportedOperationException();
+    }
+
+    private RuleConditionElement buildSequenceElement(RuleContext ctx,
+                                                         GroupElement group,
+                                                         SequenceConditionImpl condition) {
+        final int seqIdx = ctx.sequences().open();
+        final SequenceConditionImpl sc = condition;
+        final List<Condition> steps = sc.getSubConditions();
+        final int n = steps.size();
+        final List<Pattern> filters = new ArrayList<>();
+        final List<Step.StepFactory> stepFactoryList = new ArrayList<>(n);
+        final int[] gateCounter = new int[]{0};
+        // signalAdapterCounter is a compact index for signal adapter slots.
+        // It increments for every PATTERN in a step — including the absence leaf gate
+        // pattern, which registers a live signal adapter so arriving blockers can fire
+        // the VetoSignalProcessor.
+        final int[] signalAdapterCounter = new int[]{0};
+
+        for (int i = 0; i < n; i++) {
+            final Condition step = steps.get(i);
+            if (step.getType() == Condition.Type.NOT || step.getType() == Condition.Type.NOR) {
+                // Continuous absence guard.
+                // Fold all consecutive absent() steps together with the single following positive
+                // step into one LogicCircuit.  Each absence pattern gets its own veto leaf gate
+                // wired to VetoSignalProcessor (live side-channel — independent of the positive tree).
+                // The positive step's gate tree fires into TerminatingSignalProcessor as normal.
+
+                List<LogicGate> allGates = new ArrayList<>();
+
+                // Consume the full run of consecutive absent() steps, accumulating veto gates.
+                while (true) {
+                    final Condition absenceStep = steps.get(i);
+                    final List<Condition> inner = absenceStep.getSubConditions();
+                    // Validate: all children must be simple PATTERNs.
+                    for (Condition child : inner) {
+                        if (child.getType() != Condition.Type.PATTERN) {
+                            throw new UnsupportedOperationException(
+                                "sequence absent() children must all be simple patterns; got " + child.getType());
+                        }
+                    }
+                    // Build one veto gate per absence pattern in this absent() step.
+                    for (Condition child : inner) {
+                        int absenceFilterIdx  = filters.size();
+                        int absenceAdapterIdx = signalAdapterCounter[0]++;
+
+                        PatternImpl absencePattern = (PatternImpl) child;
+                        RuleConditionElement builtAbsence = buildPattern(ctx, group, absencePattern);
+                        if (!(builtAbsence instanceof Pattern)) {
+                            throw new IllegalStateException("NOT/NOR step pattern must compile to Pattern, got " + builtAbsence);
+                        }
+                        filters.add((Pattern) builtAbsence);
+
+                        // Absence leaf gate: single filter input, output to VetoSignalProcessor.
+                        // Does NOT wire into a parent AND composite — it is an independent side-channel.
+                        LogicGate absenceLeaf = new LogicGate(
+                            Gates::and,
+                            gateCounter[0]++,
+                            new int[]{absenceFilterIdx},
+                            new int[]{absenceAdapterIdx},
+                            0);
+                        absenceLeaf.setOutput(VetoSignalProcessor.get());
+                        allGates.add(absenceLeaf);
+                    }
+                    // Check the next step: keep consuming if it is another absent() step.
+                    if (i + 1 >= n) {
+                        // No following step — should have been caught by ViewPatternBuilder; defensive.
+                        throw new IllegalArgumentException(
+                            "sequence(): trailing absent() requires a following positive step.");
+                    }
+                    final Condition nextStep = steps.get(i + 1);
+                    if (nextStep.getType() == Condition.Type.NOT || nextStep.getType() == Condition.Type.NOR) {
+                        // Another absence guard — fold it into the same circuit.
+                        i++;
+                        continue;
+                    }
+                    // Next step is the positive trigger — exit the accumulation loop.
+                    break;
+                }
+
+                final List<LogicGate> positiveGates = new ArrayList<>();
+                final Condition positiveStep = steps.get(i + 1);
+                final LogicGate positiveRoot = buildStepGate(ctx, group, positiveStep, filters,
+                                                               positiveGates, gateCounter, seqIdx, signalAdapterCounter);
+                positiveRoot.setOutput(TerminatingSignalProcessor.get());
+
+                // Combine: all veto leaf gates + all positive gates into one LogicCircuit.
+                allGates.addAll(positiveGates);
+                stepFactoryList.add(Step.of(new LogicCircuit(allGates.toArray(new LogicGate[0]))));
+
+                i++; // skip the consumed positive step
+            } else {
+                final List<LogicGate> stepGates = new ArrayList<>();
+                final LogicGate root = buildStepGate(ctx, group, step, filters, stepGates, gateCounter, seqIdx, signalAdapterCounter);
+                root.setOutput(TerminatingSignalProcessor.get());
+                stepFactoryList.add(Step.of(new LogicCircuit(stepGates.toArray(new LogicGate[0]))));
+            }
+        }
+
+        Sequence seq = new Sequence(0, stepFactoryList.toArray(new Step.StepFactory[0]));
+        seq.setFilters(filters.toArray(new Pattern[0]));
+        ctx.getRule().addSequence(seq);
+        return null;
     }
 
     private ConditionalElement buildForAll( RuleContext ctx, GroupElement group, Condition condition ) {
@@ -547,6 +689,90 @@ public class KiePackagesBuilder {
         transformedForall.addChild( new GroupElement( GroupElement.Type.NOT ).addChild( conditionToElement( ctx, group, forallPattern ) ) );
 
         return transformedForall;
+    }
+
+    private static final String DEFERRED_GATE_ERROR =
+            "sequence(...) does not yet support condition type %s as a composite step gate.";
+
+    private LogicGate buildStepGate(RuleContext ctx, GroupElement group,
+                                    Condition node, List<Pattern> filters,
+                                    List<LogicGate> stepGates, int[] gateCounter,
+                                    int seqIdx, int[] signalAdapterCounter) {
+        Condition.Type type = node.getType();
+
+        if (type == Condition.Type.PATTERN) {
+            int filterIdx         = filters.size();
+            int signalAdapterIdx  = signalAdapterCounter[0]++;
+            PatternImpl patternImpl = (PatternImpl) node;
+            RuleConditionElement built = buildPattern(ctx, group, patternImpl);
+            if (!(built instanceof Pattern)) {
+                throw new IllegalStateException(
+                        "SEQUENCE leaf must compile to a simple Pattern, got " + built);
+            }
+            filters.add((Pattern) built);
+            // Record variable → (sequence, filter index) so the consequence can look up the matched
+            // fact from SequencerMemory.getData() at rule-fire time.
+            Variable stepVar = patternImpl.getPatternVariable();
+            if (stepVar != null) {
+                ctx.sequences().bindVariable(stepVar, seqIdx, filterIdx);
+            }
+            LogicGate leaf = new LogicGate(
+                    Gates::and,
+                    gateCounter[0]++,
+                    new int[]{filterIdx},
+                    new int[]{signalAdapterIdx},
+                    0);
+            stepGates.add(leaf);
+            return leaf;
+        }
+
+        LogicCircuit.LongBiPredicate pred = predicateFor(type);
+        List<Condition> children = node.getSubConditions();
+        if (children.isEmpty()) {
+            throw new IllegalStateException(
+                    "SEQUENCE composite node has no children: " + type);
+        }
+        LogicGate[] inputs = new LogicGate[children.size()];
+        for (int i = 0; i < children.size(); i++) {
+            inputs[i] = buildStepGate(ctx, group, children.get(i), filters, stepGates, gateCounter, seqIdx, signalAdapterCounter);
+        }
+        boolean statusCanRevert = (type == Condition.Type.XOR || type == Condition.Type.XNOR);
+        for (LogicGate input : inputs) {
+            if (input.isStatusCanRevert()) {
+                statusCanRevert = true;
+                break;
+            }
+        }
+        LogicGate parent = new LogicGate(
+                pred,
+                gateCounter[0]++,
+                new int[0],
+                new int[0],
+                inputs.length,
+                statusCanRevert);
+        parent.setInputGates(inputs);
+        for (int k = 0; k < inputs.length; k++) {
+            inputs[k].setOutput(new LogicGateOutputSignalProcessor(SignalIndex.of(parent, k + 1)));
+        }
+        // oneOf() reversion (MATCHED → UNMATCHED) resets the enclosing sequence via VetoSignalProcessor.
+        // noneOrAll() keeps the default clearParentBit path — its partial-match state is self-resolving.
+        if (type == Condition.Type.XOR) {
+            parent.setReversionOutput(VetoSignalProcessor.get());
+        }
+        stepGates.add(parent);
+        return parent;
+    }
+
+    private static LogicCircuit.LongBiPredicate predicateFor(Condition.Type t) {
+        switch (t) {
+            case AND: return Gates::and;
+            case OR:  return Gates::or;
+            case XOR: return Gates::xor;
+            case XNOR: return Gates::xnor;
+            default:
+                throw new IllegalArgumentException(
+                        String.format(DEFERRED_GATE_ERROR, t));
+        }
     }
 
     private RuleConditionElement buildAccumulate( RuleContext ctx, GroupElement group, AccumulatePattern accumulatePattern ) {
@@ -705,6 +931,7 @@ public class KiePackagesBuilder {
         } else {
             evalCondition = new EvalCondition(LambdaEvalExpression.EMPTY, null);
         }
+        ctx.sequences().registerNamedConsequence( consequence.getThenConsequence().getName() );
         return new ConditionalBranch( evalCondition,
                                       new NamedConsequence( consequence.getThenConsequence().getName(), consequence.getThenConsequence().isBreaking() ),
                                       consequence.getElseBranch() != null ? buildConditionalConsequence(ctx, consequence.getElseBranch()) : null );

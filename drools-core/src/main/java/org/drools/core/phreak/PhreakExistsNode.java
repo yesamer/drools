@@ -30,7 +30,7 @@ import org.drools.core.reteoo.RightTuple;
 import org.drools.core.reteoo.TupleFactory;
 import org.drools.core.reteoo.TupleImpl;
 import org.drools.core.reteoo.TupleMemory;
-import org.drools.core.util.FastIterator;
+import org.drools.base.util.FastIterator;
 
 import static org.drools.core.phreak.PhreakJoinNode.updateChildLeftTuple;
 import static org.drools.core.phreak.PhreakNodeOperations.doUpdatesExistentialReorderLeftMemory;
@@ -415,6 +415,7 @@ public class PhreakExistsNode {
             rightTuple = next;
         }
         constraints.resetFactHandle(contextEntry);
+        constraints.resetTuple(contextEntry);
     }
 
     public void doLeftDeletes(BetaMemory bm,
@@ -508,6 +509,7 @@ public class PhreakExistsNode {
             rightTuple.clearStaged();
             rightTuple = next;
         }
+        constraints.resetTuple(contextEntry);
     }
 
     private static void insertChildLeftTuple(LeftTupleSink sink, TupleSets trgLeftTuples, TupleImpl leftTuple, PropagationContext pctx, boolean useLeftMemory ) {

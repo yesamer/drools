@@ -64,7 +64,10 @@ import org.drools.core.impl.AbstractRuntime;
 import org.drools.core.impl.EnvironmentFactory;
 import org.drools.core.management.DroolsManagementAgent;
 import org.drools.core.marshalling.MarshallerReaderContext;
-import org.drools.core.phreak.PropagationEntry;
+import org.drools.base.phreak.PropagationEntry;
+import org.drools.base.phreak.actions.AbstractPropagationEntry;
+import org.drools.core.phreak.actions.ExecuteQuery;
+import org.drools.core.phreak.actions.PropagationEntryWithResult;
 import org.drools.core.phreak.RuleAgendaItem;
 import org.drools.core.phreak.RuleNetworkEvaluator;
 import org.drools.core.phreak.RuleNetworkEvaluatorImpl;
@@ -145,6 +148,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import static java.util.stream.Collectors.toList;
 import static org.drools.base.base.ClassObjectType.InitialFact_ObjectType;
@@ -247,6 +251,7 @@ public class StatefulKnowledgeSessionImpl extends AbstractRuntime
 
     private transient StatefulSessionPool pool;
     private transient boolean alive = true;
+    private transient volatile boolean tainted;
 
     // this is a counter of concurrent operations happening. When this counter is zero,
     // the engine is idle.
@@ -254,7 +259,7 @@ public class StatefulKnowledgeSessionImpl extends AbstractRuntime
 
     private NamedEntryPointsManager entryPointsManager;
 
-    private Consumer<PropagationEntry> workingMemoryActionListener;
+    private Consumer<PropagationEntry<ReteEvaluator>> workingMemoryActionListener;
 
     private boolean tmsEnabled;
     
@@ -465,12 +470,12 @@ public class StatefulKnowledgeSessionImpl extends AbstractRuntime
     }
 
     @Override
-    public Consumer<PropagationEntry> getWorkingMemoryActionListener() {
+    public Consumer<PropagationEntry<ReteEvaluator>> getWorkingMemoryActionListener() {
         return workingMemoryActionListener;
     }
 
     @Override
-    public void setWorkingMemoryActionListener(Consumer<PropagationEntry> workingMemoryActionListener) {
+    public void setWorkingMemoryActionListener(Consumer<PropagationEntry<ReteEvaluator>> workingMemoryActionListener) {
         this.workingMemoryActionListener = workingMemoryActionListener;
     }
 
@@ -483,7 +488,11 @@ public class StatefulKnowledgeSessionImpl extends AbstractRuntime
     public void dispose() {
         alive = false;
         if (pool != null) {
-            pool.release(this);
+            if (tainted) {
+                pool.discard(this);
+            } else {
+                pool.release(this);
+            }
             return;
         }
 
@@ -532,6 +541,41 @@ public class StatefulKnowledgeSessionImpl extends AbstractRuntime
 
     public boolean isAlive() {
         return alive && agenda.isAlive();
+    }
+
+    // Marks the session as tainted so that dispose() discards it from the pool
+    // instead of resetting and reusing it. Applied to operations that evaluate
+    // the RETE network (fireAllRules, fireUntilHalt, queries). Not applied to
+    // insert/update/delete because they only queue propagations in the default
+    // thread-safe mode; with parallelExecution or non-thread-safe sessions the
+    // propagation runs inline and an exception could leave stale state, but
+    // that combination with session pooling is not currently covered.
+    // Any Throwable taints the session, including Errors (e.g. StackOverflowError
+    // or AssertionError from a consequence), which are not wrapped by the
+    // ConsequenceExceptionHandler. The throwable is always propagated unchanged.
+    private <T> T taintOnException(Supplier<T> op) {
+        boolean completed = false;
+        try {
+            T result = op.get();
+            completed = true;
+            return result;
+        } finally {
+            if (!completed) {
+                tainted = true;
+            }
+        }
+    }
+
+    private void taintOnException(Runnable op) {
+        boolean completed = false;
+        try {
+            op.run();
+            completed = true;
+        } finally {
+            if (!completed) {
+                tainted = true;
+            }
+        }
     }
 
     public void destroy() {
@@ -632,7 +676,7 @@ public class StatefulKnowledgeSessionImpl extends AbstractRuntime
     }
     
     public QueryResultsImpl getQueryResults(String queryName, Object... arguments) {
-    	return internalGetQueryResult(false, queryName, arguments);
+    	return taintOnException(() -> internalGetQueryResult(false, queryName, arguments));
     }
 
     protected QueryResultsImpl internalGetQueryResult(boolean calledFromRHS, String queryName, Object... arguments) {
@@ -701,53 +745,55 @@ public class StatefulKnowledgeSessionImpl extends AbstractRuntime
     public LiveQuery openLiveQuery(final String query,
                                    final Object[] arguments,
                                    final ViewChangedEventListener listener) {
+        return taintOnException(() -> {
+            try {
+                this.lock.lock();
 
-        try {
-            this.lock.lock();
+                this.kBase.executeQueuedActions();
+                agenda.executeFlush();
 
-            this.kBase.executeQueuedActions();
-            agenda.executeFlush();
+                DroolsQueryImpl queryObject = new DroolsQueryImpl(query,
+                                                                  arguments,
+                                                                  new OpenQueryViewChangedEventListenerAdapter( listener ),
+                                                                  true);
+                InternalFactHandle handle = this.handleFactory.newFactHandle(queryObject,
+                                                                             null,
+                                                                             this,
+                                                                             this);
 
-            DroolsQueryImpl queryObject = new DroolsQueryImpl(query,
-                                                              arguments,
-                                                              new OpenQueryViewChangedEventListenerAdapter( listener ),
-                                                              true);
-            InternalFactHandle handle = this.handleFactory.newFactHandle(queryObject,
-                                                                         null,
-                                                                         this,
-                                                                         this);
+                final PropagationContext pCtx = pctxFactory.createPropagationContext(getNextPropagationIdCounter(), PropagationContext.Type.INSERTION,
+                                                                                     null, null, handle, getEntryPoint());
 
-            final PropagationContext pCtx = pctxFactory.createPropagationContext(getNextPropagationIdCounter(), PropagationContext.Type.INSERTION,
-                                                                                 null, null, handle, getEntryPoint());
+                evalQuery( queryObject.getName(), queryObject, handle, pCtx, false );
 
-            evalQuery( queryObject.getName(), queryObject, handle, pCtx, false );
-
-            return new LiveQueryImpl( this,
-                                      handle );
-        } finally {
-            this.lock.unlock();
-        }
+                return new LiveQueryImpl( this,
+                                          handle );
+            } finally {
+                this.lock.unlock();
+            }
+        });
     }
 
     private QueryTerminalNode[] evalQuery(final String queryName, final DroolsQueryImpl queryObject, final InternalFactHandle handle, final PropagationContext pCtx, final boolean isCalledFromRHS) {
-        PropagationEntry.ExecuteQuery executeQuery = new PropagationEntry.ExecuteQuery( kBase, queryName, queryObject, handle, pCtx, isCalledFromRHS);
+        ExecuteQuery executeQuery = new ExecuteQuery( queryName, queryObject, handle, pCtx, isCalledFromRHS);
         addPropagation( executeQuery );
         return executeQuery.getResult();
     }
 
     public void closeLiveQuery(final InternalFactHandle factHandle) {
-
-        try {
-            this.lock.lock();
-            ExecuteCloseLiveQuery query = new ExecuteCloseLiveQuery( factHandle );
-            addPropagation( query );
-            query.getResult();
-        } finally {
-            this.lock.unlock();
-        }
+        taintOnException(() -> {
+            try {
+                this.lock.lock();
+                ExecuteCloseLiveQuery query = new ExecuteCloseLiveQuery( factHandle );
+                addPropagation( query );
+                query.getResult();
+            } finally {
+                this.lock.unlock();
+            }
+        });
     }
 
-    private class ExecuteCloseLiveQuery extends PropagationEntry.PropagationEntryWithResult<Void> {
+    private class ExecuteCloseLiveQuery extends PropagationEntryWithResult<ReteEvaluator, Void> {
 
         private final InternalFactHandle factHandle;
 
@@ -1098,7 +1144,7 @@ public class StatefulKnowledgeSessionImpl extends AbstractRuntime
         checkAlive();
         try {
             startOperation(InternalOperationType.FIRE);
-            return internalFireAllRules(agendaFilter, fireLimit);
+            return taintOnException(() -> internalFireAllRules(agendaFilter, fireLimit));
         } finally {
             endOperation(InternalOperationType.FIRE);
         }
@@ -1146,7 +1192,7 @@ public class StatefulKnowledgeSessionImpl extends AbstractRuntime
 
         try {
             startOperation(InternalOperationType.FIRE);
-            agenda.fireUntilHalt( agendaFilter );
+            taintOnException(() -> agenda.fireUntilHalt( agendaFilter ));
         } finally {
             endOperation(InternalOperationType.FIRE);
         }
@@ -1242,6 +1288,7 @@ public class StatefulKnowledgeSessionImpl extends AbstractRuntime
                        false );
     }
 
+    @Deprecated(since = "5.0.1", forRemoval = false)
     public FactHandle insert(final Object object,
                              final boolean dynamic) {
         return insert( object,
@@ -1251,7 +1298,7 @@ public class StatefulKnowledgeSessionImpl extends AbstractRuntime
     }
 
     public void submit(AtomicAction action) {
-        agenda.addPropagation( new PropagationEntry.AbstractPropagationEntry() {
+        agenda.addPropagation( new AbstractPropagationEntry<ReteEvaluator>() {
             @Override
             public void internalExecute(ReteEvaluator reteEvaluator ) {
                 action.execute( (KieSession)reteEvaluator );
@@ -1613,7 +1660,7 @@ public class StatefulKnowledgeSessionImpl extends AbstractRuntime
     }
 
     @Override
-    public void addPropagation(PropagationEntry propagationEntry) {
+    public void addPropagation(PropagationEntry<ReteEvaluator> propagationEntry) {
         agenda.addPropagation( propagationEntry );
     }
 
@@ -1627,7 +1674,7 @@ public class StatefulKnowledgeSessionImpl extends AbstractRuntime
     }
 
     @Override
-    public Iterator<? extends PropagationEntry> getActionsIterator() {
+    public Iterator<? extends PropagationEntry<ReteEvaluator>> getActionsIterator() {
         return agenda.getActionsIterator();
     }
 
