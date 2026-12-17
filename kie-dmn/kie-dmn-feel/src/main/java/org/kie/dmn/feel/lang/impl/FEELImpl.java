@@ -198,7 +198,7 @@ public class FEELImpl
         if (customFrame.isPresent()) {
             ExecutionFrameImpl globalFrame = (ExecutionFrameImpl) ctx.pop();
             ExecutionFrameImpl interveawedFrame = customFrame.get();
-            interveawedFrame.setParentFrame(ctx.peek());
+            interveawedFrame.setParentFrame(RootExecutionFrame.INSTANCE);
             globalFrame.setParentFrame(interveawedFrame);
             ctx.push(interveawedFrame);
             ctx.push(globalFrame);

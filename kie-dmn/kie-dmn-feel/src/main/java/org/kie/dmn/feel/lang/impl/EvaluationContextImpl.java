@@ -89,7 +89,6 @@ public class EvaluationContextImpl implements EvaluationContext {
     }
 
     private void initializeFrames(int size) {
-        push(RootExecutionFrame.INSTANCE);
         push(new ExecutionFrameImpl(RootExecutionFrame.INSTANCE, size));
     }
 
@@ -197,11 +196,26 @@ public class EvaluationContextImpl implements EvaluationContext {
         if (stack.peek().getRootObject() != null) {
             throw new RuntimeException();
         }
-        int initialCapacity = (stack.peek().getAllValues().size() + stack.peekLast().getAllValues().size()) * 2;
+        if (stack.size() == 1) {
+            ExecutionFrame frame = stack.peek();
+            if (frame instanceof RootExecutionFrame) {
+                return new HashMap<>();
+            }
+            return new HashMap<>(frame.getAllValues());
+        }
+        int initialCapacity = 0;
+        for (ExecutionFrame frame : stack) {
+            if (!(frame instanceof RootExecutionFrame)) {
+                initialCapacity += frame.getAllValues().size();
+            }
+        }
         Map<String, Object> values = new HashMap<>(initialCapacity);
         Iterator<ExecutionFrame> it = stack.descendingIterator();
         while ( it.hasNext() ) {
-            values.putAll( it.next().getAllValues() );
+            ExecutionFrame frame = it.next();
+            if (!(frame instanceof RootExecutionFrame)) {
+                values.putAll( frame.getAllValues() );
+            }
         }
         return values;
     }

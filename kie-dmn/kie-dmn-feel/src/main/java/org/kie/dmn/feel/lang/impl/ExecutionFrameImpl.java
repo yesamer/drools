@@ -60,8 +60,9 @@ public class ExecutionFrameImpl
                 return dv.getValueResult().getOrElse(null);
             }
         }
-        if ( variables.containsKey( symbol ) ) {
-            return variables.get( symbol );
+        Object value = variables.get( symbol );
+        if ( value != null || variables.containsKey( symbol ) ) {
+            return value;
         }
         if ( parentFrame != null ) {
             return parentFrame.getValue( symbol );

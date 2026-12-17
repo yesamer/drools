@@ -19,8 +19,8 @@
 package org.kie.dmn.feel.lang.impl;
 
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 import org.kie.dmn.feel.runtime.FEELFunction;
 import org.kie.dmn.feel.runtime.functions.BuiltInFunctions;
@@ -33,37 +33,36 @@ import org.kie.dmn.feel.util.StringEvalHelper;
  */
 public class RootExecutionFrame implements ExecutionFrame {
 
-    public static final ExecutionFrame INSTANCE = new RootExecutionFrame();
+    public static final RootExecutionFrame INSTANCE = new RootExecutionFrame();
 
     private final Map<String, Object> functions;
 
     private RootExecutionFrame() {
-        Map<String, Object> builtIn = new ConcurrentHashMap<>(  );
-        for( FEELFunction f : BuiltInFunctions.getFunctions() ) {
-            builtIn.put(StringEvalHelper.normalizeVariableName(f.getName() ), f );
+        Map<String, Object> builtIn = new HashMap<>();
+        for (FEELFunction f : BuiltInFunctions.getFunctions()) {
+            builtIn.put(StringEvalHelper.normalizeVariableName(f.getName()), f);
         }
-        functions = Collections.unmodifiableMap( builtIn );
+        functions = Collections.unmodifiableMap(builtIn);
     }
 
+    @Override
     public Object getValue(String symbol) {
-        symbol = StringEvalHelper.normalizeVariableName( symbol );
-        if ( functions.containsKey( symbol ) ) {
-            return functions.get( symbol );
-        }
-        return null;
+        return functions.get( StringEvalHelper.normalizeVariableName( symbol ) );
     }
 
+    @Override
     public boolean isDefined( String symbol ) {
-        symbol = StringEvalHelper.normalizeVariableName( symbol );
-        return functions.containsKey( symbol );
+        return functions.containsKey( StringEvalHelper.normalizeVariableName( symbol ) );
     }
 
+    @Override
     public void setValue(String symbol, Object value) {
         throw new UnsupportedOperationException( "No value or variable can be set on the RootExecutionFrame" );
     }
 
+    @Override
     public Map<String, Object> getAllValues() {
-        return this.functions;
+        return Collections.emptyMap();
     }
 
     @Override
